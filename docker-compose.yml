@@ -1,0 +1,137 @@
+services:
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+    ports:
+      - "5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      PORT: ${BACKEND_PORT:-3000}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      AI_ENGINE_URL: ${AI_ENGINE_URL:-http://ai-engine:8000}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-only-access-secret-change-before-deploy-32chars}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      ai-engine:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "src/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  backend-migrate:
+    build:
+      context: ./backend
+    command: ["npm", "run", "prisma:migrate"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  ai-engine:
+    build:
+      context: ./ai-engine
+    environment:
+      PORT: ${AI_ENGINE_PORT:-8000}
+      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_DEFAULT_MODEL: ${OPENROUTER_DEFAULT_MODEL:-}
+      OPENROUTER_GENERATE_MODEL: ${OPENROUTER_GENERATE_MODEL:-}
+      OPENROUTER_CLASSIFY_MODEL: ${OPENROUTER_CLASSIFY_MODEL:-}
+      OPENROUTER_SUMMARIZE_MODEL: ${OPENROUTER_SUMMARIZE_MODEL:-}
+      OPENROUTER_EXTRACT_MODEL: ${OPENROUTER_EXTRACT_MODEL:-}
+      OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-45}
+      OPENROUTER_MAX_ATTEMPTS: ${OPENROUTER_MAX_ATTEMPTS:-2}
+      OPENROUTER_MAX_COMPLETION_TOKENS: ${OPENROUTER_MAX_COMPLETION_TOKENS:-1000}
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  workflow-worker:
+    build:
+      context: ./backend
+    command: ["npm", "run", "worker"]
+    environment:
+      BACKEND_URL: http://backend:3000
+      AI_ENGINE_URL: http://ai-engine:8000
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
+      AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-60000}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      NODE_CONCURRENCY: ${NODE_CONCURRENCY:-4}
+    depends_on:
+      backend:
+        condition: service_healthy
+      ai-engine:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "src/workers/healthcheck.js"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-workflow_platform}
+      POSTGRES_USER: ${POSTGRES_USER:-workflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:

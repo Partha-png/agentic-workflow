@@ -1,0 +1,169 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum WorkflowStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+}
+
+enum WorkflowExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum NodeExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
+model User {
+  id            String              @id @default(cuid())
+  email         String              @unique @db.VarChar(254)
+  passwordHash  String
+  name          String              @db.VarChar(100)
+  role          UserRole            @default(USER)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  refreshTokens RefreshToken[]
+  workflows     Workflow[]
+  executions    WorkflowExecution[]
+  usageRecords  UsageRecord[]
+
+  @@index([createdAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique @db.Char(64)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model Workflow {
+  id          String              @id @default(cuid())
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+  name        String              @db.VarChar(120)
+  description String              @default("") @db.VarChar(2000)
+  status      WorkflowStatus      @default(DRAFT)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  versions    WorkflowVersion[]
+  executions  WorkflowExecution[]
+
+  @@index([userId, updatedAt])
+}
+
+model WorkflowVersion {
+  id            String              @id @default(cuid())
+  workflow      Workflow            @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  executions    WorkflowExecution[]
+  workflowId    String
+  versionNumber Int
+  graphData     Json
+  createdAt     DateTime            @default(now())
+
+  @@unique([workflowId, versionNumber])
+  @@index([workflowId, createdAt])
+}
+
+model WorkflowExecution {
+  id                String                  @id @default(cuid())
+  workflowId        String
+  workflowVersionId String
+  userId            String
+  status            WorkflowExecutionStatus @default(PENDING)
+  idempotencyKey    String?                 @db.VarChar(128)
+  triggerInput      Json?
+  cancelRequestedAt DateTime?
+  startedAt         DateTime?
+  completedAt       DateTime?
+  errorMessage      String?
+  createdAt         DateTime                @default(now())
+  workflow          Workflow                @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+  workflowVersion   WorkflowVersion         @relation(fields: [workflowVersionId], references: [id], onDelete: Restrict)
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nodeExecutions    NodeExecution[]
+  logs              ExecutionLog[]
+  usageRecords      UsageRecord[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([workflowId, createdAt])
+  @@index([status, createdAt])
+}
+
+model NodeExecution {
+  id           String              @id @default(cuid())
+  executionId  String
+  nodeId       String
+  nodeType     String
+  status       NodeExecutionStatus @default(PENDING)
+  inputData    Json?
+  outputData   Json?
+  errorMessage String?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  retryCount   Int                 @default(0)
+  execution    WorkflowExecution   @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, nodeId])
+  @@index([executionId, status])
+}
+
+model ExecutionLog {
+  id          String            @id @default(cuid())
+  executionId String
+  nodeId      String?
+  level       String
+  message     String
+  createdAt   DateTime          @default(now())
+  execution   WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@index([executionId, createdAt])
+}
+
+model UsageRecord {
+  id             String            @id @default(cuid())
+  userId         String
+  executionId    String
+  nodeId         String
+  attemptNumber  Int               @default(0)
+  model          String            @db.VarChar(200)
+  promptVersion  String            @db.VarChar(20)
+  inputTokens    Int?
+  outputTokens   Int?
+  estimatedCost  Decimal?          @db.Decimal(12, 8)
+  latencyMs      Int
+  createdAt      DateTime          @default(now())
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  execution      WorkflowExecution @relation(fields: [executionId], references: [id], onDelete: Cascade)
+
+  @@unique([executionId, nodeId, attemptNumber])
+  @@index([userId, createdAt])
+  @@index([executionId, nodeId])
+}

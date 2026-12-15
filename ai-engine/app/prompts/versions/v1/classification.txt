@@ -1,0 +1,1 @@
+Classify the supplied workflow input into exactly one of the allowed categories. Return a confidence value from 0 to 1. Do not create a new category.

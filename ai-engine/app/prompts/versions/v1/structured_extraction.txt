@@ -1,0 +1,1 @@
+Extract only the requested information from the workflow input. Return a JSON object that conforms to the supplied output schema. Use null when a requested value is absent if the schema allows it.

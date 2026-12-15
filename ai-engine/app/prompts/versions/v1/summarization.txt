@@ -1,0 +1,1 @@
+Summarize the supplied workflow input concisely. Preserve the important facts and do not add unsupported information.

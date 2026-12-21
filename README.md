@@ -1,5 +1,5 @@
-# AI Workflow Automation Platform
 
+<<<<<<< HEAD
 A visual platform for building, validating, and running AI-powered workflows. Users connect nodes in a React editor; a JavaScript workflow engine validates and schedules the graph; background workers execute it and send AI tasks to a separate Python service.
 
 The core platform through **Milestone 10** is implemented: HTTP integrations and signed webhook triggers, request tracing, structured logs, rate limits, usage summaries, execution guardrails, and Langfuse AI tracing. Gmail OAuth/actions, broader evaluation and load/security verification, and cloud deployment remain. See [Project Status](PROJECT_STATUS.md) and the [API specification](docs/api-spec.md) for details.
@@ -198,3 +198,5 @@ The automated tests use mocked provider responses and do not make paid Hugging F
 - **Milestone 11 — Production deployment:** build and publish images, configure AWS services and secrets, and deploy the API, worker, AI engine, database, and queue.
 
 Production deployment is not complete yet. The project status file tracks what has been tested locally and what still needs live or cloud verification.
+=======
+>>>>>>> 71c25f383600e351d1900e72966889778961a6a3

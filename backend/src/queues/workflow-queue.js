@@ -29,7 +29,9 @@ export function createWorkflowQueue(redisUrl) {
   });
 }
 
-export function enqueueWorkflowExecution(queue, executionId, triggerInput) {
+export function enqueueWorkflowExecution(queue, executionId, triggerInput, requestId) {
   if (!queue) throw new Error("Workflow queue is unavailable");
-  return queue.add("execute-workflow", { executionId, triggerInput }, { jobId: executionId });
+  const data = { executionId, triggerInput };
+  if (requestId) data.requestId = requestId;
+  return queue.add("execute-workflow", data, { jobId: executionId });
 }

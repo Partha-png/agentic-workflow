@@ -6,6 +6,8 @@ import { AppError } from "../../utils/app-error.js";
 import { enqueueWorkflowExecution } from "../../queues/workflow-queue.js";
 import { createWorkflowSchema, updateWorkflowSchema, workflowGraphSchema } from "./schemas.js";
 import { validateWorkflowGraph } from "../../workflow-engine/validator/validate-workflow-graph.js";
+import { createRateLimitMiddleware } from "../../middleware/rate-limit.js";
+import { createWebhookSignature } from "../webhooks/signature.js";
 
 function currentVersionInclude() {
   return {
@@ -16,17 +18,25 @@ function currentVersionInclude() {
   };
 }
 
-async function enqueueOrFail(workflowQueue, executionId, triggerInput) {
+async function enqueueOrFail(workflowQueue, executionId, triggerInput, requestId) {
   try {
-    return await enqueueWorkflowExecution(workflowQueue, executionId, triggerInput);
+    return await enqueueWorkflowExecution(workflowQueue, executionId, triggerInput, requestId);
   } catch {
     throw new AppError(503, "WORKFLOW_QUEUE_UNAVAILABLE", "Workflow could not be queued; retry the request");
   }
 }
 
-export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue }) {
+export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue, redisClient }) {
   const router = Router();
   router.use(requireAuthentication({ prisma, accessTokenSecret }));
+  //ratelimiter middleware
+  const executeRateLimit = typeof redisClient?.eval === "function" ? createRateLimitMiddleware({
+    redisClient,
+    bucket: "workflow-execute",
+    limit: Math.max(1, Number.parseInt(process.env.WORKFLOW_EXECUTE_RATE_LIMIT_PER_MINUTE || "30", 10)),
+    windowMs: 60_000,
+    identity: (request) => request.user?.id || request.ip || "unknown",
+  }) : (_request, _response, next) => next();
 
   router.post("/", asyncHandler(async (request, response) => {
     const input = createWorkflowSchema.parse(request.body);
@@ -74,7 +84,25 @@ export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue
     response.json({ success: true, data: validation });
   }));
 
-  router.post("/:id/execute", asyncHandler(async (request, response) => {
+  router.get("/:id/webhooks", asyncHandler(async (request, response) => {
+    const workflow = await prisma.workflow.findFirst({
+      where: { id: request.params.id, userId: request.user.id },
+      include: currentVersionInclude(),
+    });
+    if (!workflow) throw new AppError(404, "WORKFLOW_NOT_FOUND", "Workflow not found");
+    const version = workflow.versions[0];
+    const baseUrl = (process.env.WEBHOOK_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+    const webhooks = (version?.graphData?.nodes || [])
+      .filter((node) => node.type === "trigger.webhook")
+      .map((node) => ({
+        nodeId: node.id,
+        label: node.label || "Webhook trigger",
+        url: `${baseUrl}/api/v1/webhooks/${workflow.id}/${node.id}/${createWebhookSignature(workflow.userId, workflow.id, node.id)}`,
+      }));
+    response.json({ success: true, data: { webhooks } });
+  }));
+
+  router.post("/:id/execute", executeRateLimit, asyncHandler(async (request, response) => {
     const workflow = await prisma.workflow.findFirst({
       where: { id: request.params.id, userId: request.user.id },
       include: currentVersionInclude(),
@@ -104,9 +132,20 @@ export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue
         if (existing.workflowId !== workflow.id || existing.workflowVersionId !== version.id || JSON.stringify(existing.triggerInput) !== JSON.stringify(triggerInput)) {
           throw new AppError(409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was already used for a different request");
         }
-        if (existing.status === "PENDING") await enqueueOrFail(workflowQueue, existing.id, existing.triggerInput);
+        if (existing.status === "PENDING") await enqueueOrFail(workflowQueue, existing.id, existing.triggerInput, request.requestId);
         response.status(200).json({ success: true, data: { execution: existing }, message: "Existing execution returned" });
         return;
+      }
+    }
+
+    const hasAiNode = version.graphData.nodes.some((node) => node.type.startsWith("ai."));
+    if (hasAiNode) {
+      const providerCredential = await prisma.integrationCredential.findFirst({
+        where: { userId: request.user.id, provider: "huggingface" },
+        select: { id: true },
+      });
+      if (!providerCredential) {
+        throw new AppError(400, "AI_PROVIDER_KEY_REQUIRED", "Save your Hugging Face API token in AI provider settings before running AI nodes");
       }
     }
 
@@ -136,7 +175,7 @@ export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue
           if (existing.workflowId !== workflow.id || existing.workflowVersionId !== version.id || JSON.stringify(existing.triggerInput) !== JSON.stringify(triggerInput)) {
             throw new AppError(409, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was already used for a different request");
           }
-          await enqueueOrFail(workflowQueue, existing.id, existing.triggerInput);
+          await enqueueOrFail(workflowQueue, existing.id, existing.triggerInput, request.requestId);
           response.status(200).json({ success: true, data: { execution: existing }, message: "Existing execution returned" });
           return;
         }
@@ -144,7 +183,7 @@ export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue
       throw error;
     }
 
-    await enqueueOrFail(workflowQueue, execution.id, triggerInput);
+    await enqueueOrFail(workflowQueue, execution.id, triggerInput, request.requestId);
 
     const queuedExecution = await prisma.workflowExecution.findUnique({
       where: { id: execution.id },

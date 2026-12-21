@@ -1,3 +1,6 @@
+import { logger } from "../utils/logger.js";
+import { safeRequestPath } from "./request-logger.js";
+
 export function errorHandler(error, request, response, next) {
   if (response.headersSent) {
     next(error);
@@ -34,7 +37,13 @@ export function errorHandler(error, request, response, next) {
   }
 
   if (statusCode === 500) {
-    console.error("Unhandled request error:", error.message);
+    logger.error("http.unhandled_error", {
+      requestId: request.requestId,
+      method: request.method,
+      path: safeRequestPath(request.path),
+      errorName: error.name,
+      errorMessage: error.message,
+    });
   }
 
   response.status(statusCode).json({

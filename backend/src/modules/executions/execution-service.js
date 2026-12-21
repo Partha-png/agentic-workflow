@@ -1,8 +1,10 @@
 import { Prisma } from "@prisma/client";
 import { runWorkflow } from "../../workflow-engine/scheduler/run-workflow.js";
 import { validateWorkflowGraph } from "../../workflow-engine/validator/validate-workflow-graph.js";
+import { executeHttpRequest } from "../../workflow-engine/executor/http-request.js";
+import { decryptCredential } from "../integrations/credential-crypto.js";
 
-export async function processWorkflowExecution({ prisma, executionId, triggerInput, retryCount = 0, nodeConcurrency = 4 }) {
+export async function processWorkflowExecution({ prisma, executionId, triggerInput, requestId, retryCount = 0, nodeConcurrency = 4 }) {
   const execution = await prisma.workflowExecution.findUnique({
     where: { id: executionId },
     include: { workflowVersion: true, nodeExecutions: true },
@@ -17,6 +19,23 @@ export async function processWorkflowExecution({ prisma, executionId, triggerInp
   const completedNodeOutputs = Object.fromEntries(execution.nodeExecutions
     .filter((nodeExecution) => nodeExecution.status === "COMPLETED")
     .map((nodeExecution) => [nodeExecution.nodeId, nodeExecution.outputData]));
+
+  let aiProviderKeyLoaded = false;
+  let aiProviderKey;
+  async function getAiProviderKey() {
+    if (!aiProviderKeyLoaded) {
+      const credential = await prisma.integrationCredential.findFirst({
+        where: { userId: execution.userId, provider: "huggingface" },
+        select: { encryptedHeaders: true },
+      });
+      aiProviderKey = credential ? decryptCredential(credential.encryptedHeaders).apiKey : null;
+      aiProviderKeyLoaded = true;
+    }
+    if (!aiProviderKey) {
+      throw new Error("Save your Hugging Face API token in AI provider settings before running AI nodes");
+    }
+    return aiProviderKey;
+  }
 
   if (execution.status === "PENDING") {
     const claimed = await prisma.workflowExecution.updateMany({
@@ -48,6 +67,8 @@ export async function processWorkflowExecution({ prisma, executionId, triggerInp
     graph,
     workflowId: execution.workflowId,
     executionId,
+    requestId: requestId || executionId,
+    userId: execution.userId,
     triggerInput: persistedInput,
     concurrency: nodeConcurrency,
     completedNodeOutputs,
@@ -94,6 +115,7 @@ export async function processWorkflowExecution({ prisma, executionId, triggerInp
       onLog: (nodeId, level, message) => prisma.executionLog.create({
         data: { executionId, nodeId, level, message },
       }),
+      getAiProviderKey,
       onUsage: (nodeId, usage) => prisma.usageRecord.upsert({
         where: {
           executionId_nodeId_attemptNumber: {
@@ -123,6 +145,19 @@ export async function processWorkflowExecution({ prisma, executionId, triggerInp
           latencyMs: usage.latency_ms,
         },
       }),
+      executeIntegration: async (node, input, context, executorHooks) => {
+        let credentialHeaders = {};
+        if (node.config.credentialId) {
+          const credential = await prisma.integrationCredential.findFirst({
+            where: { id: node.config.credentialId, userId: execution.userId, provider: null },
+            select: { encryptedHeaders: true },
+          });
+          if (!credential) throw new Error("HTTP integration credential was not found for this user");
+          const decoded = decryptCredential(credential.encryptedHeaders);
+          credentialHeaders = decoded.headers || {};
+        }
+        return executeHttpRequest(node, input, context, { ...executorHooks, credentialHeaders });
+      },
     },
   });
 

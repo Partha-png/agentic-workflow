@@ -1,6 +1,6 @@
 # Database Schema
 
-Milestones 2–7 create account, session, workflow, execution, and AI usage tables in PostgreSQL. Prisma schema: `backend/prisma/schema.prisma`. Migrations: `backend/prisma/migrations/`.
+Milestones 2–9 create account, session, workflow, execution, AI usage, and encrypted integration credential tables in PostgreSQL. Prisma schema: `backend/prisma/schema.prisma`. Migrations: `backend/prisma/migrations/`.
 
 ## Relationships
 
@@ -16,6 +16,7 @@ erDiagram
     WORKFLOW_EXECUTION ||--o{ EXECUTION_LOG : records
     WORKFLOW_EXECUTION ||--o{ USAGE_RECORD : measures
     USER ||--o{ USAGE_RECORD : incurs
+    USER ||--o{ INTEGRATION_CREDENTIAL : owns
     USER {
       string id PK
       string email UK
@@ -93,6 +94,15 @@ erDiagram
       int latencyMs
       datetime createdAt
     }
+    INTEGRATION_CREDENTIAL {
+      string id PK
+      string userId FK
+      string name
+      string provider?
+      string encryptedHeaders
+      datetime createdAt
+      datetime updatedAt
+    }
 ```
 
 Emails are normalized to lowercase before insert and protected by a unique index. Passwords are bcrypt hashes. Refresh token values are random and sent only in an HttpOnly cookie; the database stores their SHA-256 hashes. Deleting a user cascades to their refresh token records and workflows. Each graph save creates an immutable `WorkflowVersion`.
@@ -100,5 +110,7 @@ Emails are normalized to lowercase before insert and protected by a unique index
 Each execution points to the exact workflow version it ran. Node state, inputs/outputs, and logs are stored under that execution so later graph edits do not rewrite execution history. Per-user idempotency keys prevent duplicate requests from creating duplicate runs. Execution status can be `PENDING`, `RUNNING`, `COMPLETED`, `FAILED`, or `CANCELLED`.
 
 Successful AI node attempts create a `UsageRecord` linked to their user and workflow execution. A unique execution/node/attempt key makes usage persistence safe to retry. `estimatedCost` stores the provider-reported cost when available and is nullable when the provider omits it.
+
+`IntegrationCredential` stores HTTP headers and Hugging Face API tokens encrypted with AES-256-GCM. `provider` is null for HTTP credentials and `huggingface` for a user's model-provider token. The API returns only metadata and whether the token is configured; the worker decrypts it only for an AI node and only for the execution owner. `INTEGRATION_ENCRYPTION_KEY` must remain stable so stored credentials stay readable.
 
 Apply migrations with `npm run prisma:migrate` from `backend/`. Development migrations can be created with `npm run prisma:migrate:dev` when a PostgreSQL database is available. Compose runs `prisma migrate deploy` in a one-shot migration service before the API starts.

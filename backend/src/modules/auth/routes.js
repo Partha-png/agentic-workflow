@@ -9,10 +9,23 @@ import {
   rotateRefreshToken,
 } from "./service.js";
 import { getRefreshTokenCookieOptions } from "./tokens.js";
+import { createRateLimitMiddleware } from "../../middleware/rate-limit.js";
 
-export function createAuthRouter({ prisma, accessTokenSecret, isProduction }) {
+export function createAuthRouter({ prisma, accessTokenSecret, isProduction, redisClient }) {
   const router = Router();
   const cookieOptions = getRefreshTokenCookieOptions(isProduction);
+  const registerRateLimit = typeof redisClient?.eval === "function" ? createRateLimitMiddleware({
+    redisClient,
+    bucket: "auth-register",
+    limit: Math.max(1, Number.parseInt(process.env.AUTH_REGISTER_RATE_LIMIT_PER_MINUTE || "5", 10)),
+    windowMs: 60_000,
+  }) : (_request, _response, next) => next();
+  const loginRateLimit = typeof redisClient?.eval === "function" ? createRateLimitMiddleware({
+    redisClient,
+    bucket: "auth-login",
+    limit: Math.max(1, Number.parseInt(process.env.AUTH_LOGIN_RATE_LIMIT_PER_MINUTE || "10", 10)),
+    windowMs: 60_000,
+  }) : (_request, _response, next) => next();
   const clearCookieOptions = {
     httpOnly: cookieOptions.httpOnly,
     secure: cookieOptions.secure,
@@ -20,7 +33,7 @@ export function createAuthRouter({ prisma, accessTokenSecret, isProduction }) {
     path: cookieOptions.path,
   };
 
-  router.post("/register", asyncHandler(async (request, response) => {
+  router.post("/register", registerRateLimit, asyncHandler(async (request, response) => {
     const input = registerSchema.parse(request.body);
     const session = await registerUser(prisma, input, accessTokenSecret);
     response.cookie("refresh_token", session.refreshToken, cookieOptions);
@@ -31,7 +44,7 @@ export function createAuthRouter({ prisma, accessTokenSecret, isProduction }) {
     });
   }));
 
-  router.post("/login", asyncHandler(async (request, response) => {
+  router.post("/login", loginRateLimit, asyncHandler(async (request, response) => {
     const input = loginSchema.parse(request.body);
     const session = await loginUser(prisma, input, accessTokenSecret);
     response.cookie("refresh_token", session.refreshToken, cookieOptions);

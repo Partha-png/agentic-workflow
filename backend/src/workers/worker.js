@@ -1,14 +1,19 @@
-import "dotenv/config";
+import "../config/load-env.js";
 import { PrismaClient } from "@prisma/client";
 import { Worker } from "bullmq";
 import { processWorkflowExecution } from "../modules/executions/execution-service.js";
 import { createWorkflowQueue, enqueueWorkflowExecution, redisConnectionOptions, WORKFLOW_QUEUE_NAME } from "../queues/workflow-queue.js";
+import { logger } from "../utils/logger.js";
 
 const prisma = new PrismaClient();
 const connection = redisConnectionOptions(process.env.REDIS_URL);
 const workflowQueue = createWorkflowQueue(process.env.REDIS_URL);
-const workerConcurrency = Math.max(1, Number.parseInt(process.env.WORKER_CONCURRENCY || "4", 10));
-const nodeConcurrency = Math.max(1, Number.parseInt(process.env.NODE_CONCURRENCY || "4", 10));
+function boundedConcurrency(name, fallback, maximum) {
+  const configured = Number.parseInt(process.env[name] || String(fallback), 10);
+  return Number.isInteger(configured) ? Math.min(maximum, Math.max(1, configured)) : fallback;
+}
+const workerConcurrency = boundedConcurrency("WORKER_CONCURRENCY", 4, 64);
+const nodeConcurrency = boundedConcurrency("NODE_CONCURRENCY", 4, 32);
 
 await prisma.$connect();
 await workflowQueue.waitUntilReady();
@@ -20,6 +25,7 @@ const worker = new Worker(WORKFLOW_QUEUE_NAME, async (job) => {
     prisma,
     executionId,
     triggerInput: job.data.triggerInput,
+    requestId: job.data.requestId || executionId,
     retryCount: Math.max(0, job.attemptsMade),
     nodeConcurrency,
   });
@@ -27,7 +33,14 @@ const worker = new Worker(WORKFLOW_QUEUE_NAME, async (job) => {
 
 worker.on("failed", async (job, error) => {
   if (!job) return;
-  console.error(`Workflow job ${job.id} failed on attempt ${job.attemptsMade}:`, error.message);
+  logger.error("workflow.job_failed", {
+    requestId: job.data.requestId || job.data.executionId,
+    executionId: job.data.executionId,
+    jobId: job.id,
+    attempt: job.attemptsMade,
+    errorName: error.name,
+    errorMessage: error.message,
+  });
   if (job.attemptsMade < (job.opts.attempts || 1)) return;
   try {
     const result = await prisma.workflowExecution.updateMany({
@@ -40,13 +53,28 @@ worker.on("failed", async (job, error) => {
       });
     }
   } catch (persistError) {
-    console.error("Could not persist final workflow failure:", persistError.message);
+    logger.error("workflow.failure_persist_failed", {
+      requestId: job.data.requestId || job.data.executionId,
+      executionId: job.data.executionId,
+      errorMessage: persistError.message,
+    });
   }
 });
 
-worker.on("error", (error) => console.error("Workflow worker error:", error.message));
+worker.on("active", (job) => logger.info("workflow.job_started", {
+  requestId: job.data.requestId || job.data.executionId,
+  executionId: job.data.executionId,
+  jobId: job.id,
+  attempt: job.attemptsMade + 1,
+}));
+worker.on("completed", (job) => logger.info("workflow.job_completed", {
+  requestId: job.data.requestId || job.data.executionId,
+  executionId: job.data.executionId,
+  jobId: job.id,
+}));
+worker.on("error", (error) => logger.error("workflow.worker_error", { errorName: error.name, errorMessage: error.message }));
 await worker.waitUntilReady();
-console.log(`Workflow worker ready (job concurrency ${workerConcurrency}, node concurrency ${nodeConcurrency})`);
+logger.info("workflow.worker_ready", { workerConcurrency, nodeConcurrency });
 
 let reconciling = false;
 async function recoverPendingExecutions() {

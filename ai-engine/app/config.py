@@ -6,37 +6,58 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-PROJECT_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
-load_dotenv(PROJECT_ENV_FILE)
+HF_ROUTER_URL = "https://router.huggingface.co/v1"
+load_dotenv()
 
 
 @dataclass(frozen=True)
 class AIEngineSettings:
     internal_api_key: str
-    openrouter_api_key: str
-    openrouter_default_model: str
-    openrouter_base_url: str
-    openrouter_timeout_seconds: float
-    openrouter_max_attempts: int
-    max_completion_tokens: int
+    hf_router_base_url: str = ""
+    hf_default_model: str = ""
+    hf_generate_model: str = ""
+    hf_classify_model: str = ""
+    hf_summarize_model: str = ""
+    hf_extract_model: str = ""
+    hf_timeout_seconds: float | None = None
+    hf_max_attempts: int | None = None
+    max_tokens: int | None = None
+    langfuse_enabled: bool = False
+    langfuse_capture_content: bool = False
+    langfuse_environment: str = "development"
+
+    # Legacy constructor aliases keep older local tooling working. The running
+    # service never reads provider keys or models from OPENROUTER_* variables.
+    openrouter_api_key: str = ""
+    openrouter_default_model: str = ""
+    openrouter_base_url: str = ""
+    openrouter_timeout_seconds: float | None = None
+    openrouter_max_attempts: int | None = None
     openrouter_generate_model: str = ""
     openrouter_classify_model: str = ""
     openrouter_summarize_model: str = ""
     openrouter_extract_model: str = ""
+    max_completion_tokens: int | None = None
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> AIEngineSettings:
+    langfuse_public_key = os.getenv("LANGFUSE_PUBLIC_KEY", "").strip()
+    langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
+    langfuse_enabled_setting = os.getenv("LANGFUSE_ENABLED", "true").strip().lower()
     return AIEngineSettings(
-        internal_api_key=os.getenv("AI_ENGINE_API_KEY", ""),
-        openrouter_api_key=os.getenv("HF_TOKEN", ""),
-        openrouter_default_model=os.getenv("OPENROUTER_DEFAULT_MODEL", "openai/gpt-oss-20b:fastest"),
-        openrouter_base_url=os.getenv("OPENROUTER_BASE_URL", "https://router.huggingface.co/v1"),
-        openrouter_timeout_seconds=float(os.getenv("OPENROUTER_TIMEOUT_SECONDS", "45")),
-        openrouter_max_attempts=max(1, int(os.getenv("OPENROUTER_MAX_ATTEMPTS", "2"))),
-        max_completion_tokens=max(1, int(os.getenv("OPENROUTER_MAX_COMPLETION_TOKENS", "1000"))),
-        openrouter_generate_model=os.getenv("OPENROUTER_GENERATE_MODEL", "openai/gpt-oss-20b:fastest"),
-        openrouter_classify_model=os.getenv("OPENROUTER_CLASSIFY_MODEL", "openai/gpt-oss-20b:fastest"),
-        openrouter_summarize_model=os.getenv("OPENROUTER_SUMMARIZE_MODEL", "openai/gpt-oss-20b:fastest"),
-        openrouter_extract_model=os.getenv("OPENROUTER_EXTRACT_MODEL", "openai/gpt-oss-20b:fastest"),
+        internal_api_key=os.getenv("AI_ENGINE_API_KEY", "").strip(),
+        hf_router_base_url=os.getenv("HF_ROUTER_BASE_URL", HF_ROUTER_URL).strip().rstrip("/"),
+        hf_default_model=os.getenv("HF_DEFAULT_MODEL", "").strip(),
+        hf_generate_model=os.getenv("HF_GENERATE_MODEL", "").strip(),
+        hf_classify_model=os.getenv("HF_CLASSIFY_MODEL", "").strip(),
+        hf_summarize_model=os.getenv("HF_SUMMARIZE_MODEL", "").strip(),
+        hf_extract_model=os.getenv("HF_EXTRACT_MODEL", "").strip(),
+        hf_timeout_seconds=max(1.0, float(os.getenv("HF_TIMEOUT_SECONDS", "45"))),
+        hf_max_attempts=max(1, int(os.getenv("HF_MAX_ATTEMPTS", "2"))),
+        max_tokens=max(1, int(os.getenv("HF_MAX_TOKENS", "1000"))),
+        langfuse_enabled=bool(langfuse_public_key and langfuse_secret_key)
+        and langfuse_enabled_setting not in {"0", "false", "no", "off"},
+        langfuse_capture_content=os.getenv("LANGFUSE_CAPTURE_CONTENT", "false").strip().lower() in {"1", "true", "yes", "on"},
+        langfuse_environment=os.getenv("LANGFUSE_TRACING_ENVIRONMENT", "development").strip() or "development",
     )

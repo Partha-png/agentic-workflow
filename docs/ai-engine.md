@@ -1,13 +1,13 @@
 # AI Engine
 
-Milestone 7 adds a separate FastAPI service that performs AI work for workflow nodes. The background worker calls this service over the private Compose network; the browser never receives the OpenRouter key.
+The FastAPI AI service performs AI work for workflow nodes using Hugging Face's OpenAI-compatible Inference Providers API at `https://router.huggingface.co/v1`. Each application user supplies their own Hugging Face access token. The backend encrypts that token in PostgreSQL, and the browser never receives it back after saving. Langfuse tracing remains optional.
 
 ## Request path
 
 1. The user queues a workflow run through the Express API.
 2. BullMQ gives the run to the JavaScript worker.
-3. When the scheduler reaches an AI node, it sends that node's input and configuration to FastAPI with `X-AI-Engine-Key`.
-4. FastAPI selects the configured model, loads the task prompt, and calls OpenRouter.
+3. When the scheduler reaches an AI node, the worker decrypts that user's token and sends it to FastAPI in `X-AI-Provider-Key`, alongside the internal `X-AI-Engine-Key`.
+4. FastAPI selects the configured model, loads the task prompt, and calls Hugging Face Inference Providers.
 5. The AI engine checks structured results and returns the result plus model, prompt version, token counts, reported cost, and latency.
 6. The worker saves the node output and a `UsageRecord` in PostgreSQL.
 
@@ -15,18 +15,18 @@ The worker continues to own graph ordering, dependencies, branches, retries, and
 
 ## Local configuration
 
-Copy `.env.example` to `.env`, then configure these values:
+Copy `.env.example` to `.env`, then configure the internal key and model settings:
 
 ```dotenv
 AI_ENGINE_API_KEY=<same-long-random-value-for-backend-worker-and-ai-engine>
-OPENROUTER_API_KEY=<your-server-side-openrouter-key>
-OPENROUTER_DEFAULT_MODEL=<provider/model-id>
-OPENROUTER_CLASSIFY_MODEL=<optional-classification-model>
+HF_ROUTER_BASE_URL=https://router.huggingface.co/v1
+HF_DEFAULT_MODEL=deepseek-ai/DeepSeek-R1:fastest
+HF_CLASSIFY_MODEL=<optional-huggingface-model-id>
 ```
 
-The Compose file passes the internal service key to both the worker and AI engine. Keep the OpenRouter key only in server-side environment configuration. The AI engine's `/health` endpoint is a liveness check and does not make a paid provider request, so it can be healthy while provider credentials are absent.
+The Compose file passes the internal service key to both the worker and AI engine. Do not set a global `HF_TOKEN` in `.env`: each user saves their own token from the editor, and the API returns only whether one is configured. The backend needs `INTEGRATION_ENCRYPTION_KEY` to encrypt stored tokens. The AI engine's `/health` endpoint is a liveness check and does not make a provider request, so it can be healthy while no user has saved a token.
 
-The model factory uses this order: node-level `model` override, task-specific environment setting (`OPENROUTER_GENERATE_MODEL`, `OPENROUTER_CLASSIFY_MODEL`, `OPENROUTER_SUMMARIZE_MODEL`, or `OPENROUTER_EXTRACT_MODEL`), then `OPENROUTER_DEFAULT_MODEL`.
+The model factory uses this order: node-level `model` override, task-specific environment setting (`HF_GENERATE_MODEL`, `HF_CLASSIFY_MODEL`, `HF_SUMMARIZE_MODEL`, or `HF_EXTRACT_MODEL`), then `HF_DEFAULT_MODEL`. Model IDs are read from environment variables instead of being embedded in Python code. The default in `.env.example` is an example Hugging Face Inference Providers model; choose a model available to your token.
 
 To start the engine directly on a development machine:
 
@@ -40,7 +40,7 @@ In that case, set `AI_ENGINE_URL=http://localhost:8000` and provide the same int
 
 ## Internal endpoints
 
-All inference routes require the `X-AI-Engine-Key` header and use JSON. `execution_id` is required for tracing provider metadata. The optional `model` on a node overrides task-specific and global model defaults.
+All inference routes require `X-AI-Engine-Key` and a user token in `X-AI-Provider-Key`; they use JSON request bodies. The key is carried in a header, never in node config or the inference body. `execution_id` is used for usage records and tracing. The optional `model` on a node overrides task-specific and global model defaults.
 
 | Method and path | Purpose | Extra request fields |
 |---|---|---|
@@ -80,7 +80,15 @@ Example extraction request:
 
 Successful responses include `result` and `usage` (`model`, `prompt_version`, `input_tokens`, `output_tokens`, `estimated_cost`, and `latency_ms`). `estimated_cost` is nullable when the provider response does not contain a cost value. Output schemas are checked locally even when the provider supports structured output. Classification output must include a category from the caller's list and a confidence value from 0 to 1.
 
-The provider adapter calls the [OpenRouter Chat Completions API](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request?explorer=true). Token counts and cost are read from its usage data when present; see [OpenRouter's response guide](https://learn.openrouter.ai/courses/first-request/read-the-response). Structured-output support differs by provider/model, so the service also parses and validates the returned JSON against the requested schema; see [OpenRouter's structured-output guidance](https://openrouter.ai/blog/tutorials/structured-output-llm/).
+The provider adapter calls Hugging Face's [OpenAI-compatible chat completion API](https://huggingface.co/docs/inference-providers/en/index), using the router base URL `https://router.huggingface.co/v1` and bearer authentication. Token counts and cost are read from the response when present. Structured outputs use `response_format` with JSON Schema when supported by the selected model/provider. The service also parses and validates JSON locally.
+
+## Langfuse AI observability
+
+Set `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` in the root `.env`. The Compose file passes them only to the FastAPI AI engine. `LANGFUSE_BASE_URL` defaults to Langfuse Cloud; set it to your Langfuse server URL when self-hosting. Tracing is optional, so AI inference continues when the project keys are absent.
+
+Each AI-node request creates a Langfuse trace with a `model-generation` observation. Calls from the same workflow execution share a Langfuse session ID, and observations include task, workflow execution ID, node ID, request ID, prompt version, model, latency, token usage, provider-reported cost, and safe error codes. Langfuse observes AI/provider calls; graph scheduling and non-AI node details remain in the platform's execution history. The configured Langfuse project receives internal user, execution, and node identifiers for filtering, but raw workflow content is omitted unless capture is enabled. The root output summarizes usage by default.
+
+`LANGFUSE_CAPTURE_CONTENT` defaults to `false`. In that mode, raw workflow inputs, assembled prompts, and model outputs are not sent to Langfuse. Set it to `true` only if you want those contents in the trace and have reviewed the data privacy implications. `LANGFUSE_TRACING_ENVIRONMENT` labels traces such as `development` or `production`. For the current Python SDK v5, use Langfuse Cloud or a compatible self-hosted Langfuse server; see the [Langfuse Python SDK reference](https://python.reference.langfuse.com/langfuse) and [server compatibility guide](https://langfuse.com/docs/compatibility).
 
 ## Node configuration
 

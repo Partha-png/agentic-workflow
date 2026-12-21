@@ -51,6 +51,7 @@ export function createExecutionsRouter({ prisma, accessTokenSecret, workflowQueu
       },
     });
     if (!execution) throw new AppError(404, "EXECUTION_NOT_FOUND", "Execution not found");
+    response.setHeader("Cache-Control", "no-store");
     response.json({ success: true, data: { execution } });
   }));
 

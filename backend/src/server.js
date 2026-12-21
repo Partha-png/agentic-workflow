@@ -1,6 +1,7 @@
-import "dotenv/config";
+import "./config/load-env.js";
 import { createApp, createDependencies } from "./app.js";
 import { createWorkflowQueue } from "./queues/workflow-queue.js";
+import { logger } from "./utils/logger.js";
 
 const port = Number(process.env.PORT || 3000);
 const { prisma, redisClient } = await createDependencies();
@@ -17,7 +18,7 @@ const workflowQueue = createWorkflowQueue(process.env.REDIS_URL);
 await workflowQueue.waitUntilReady();
 
 const server = createApp({ prisma, redisClient, aiEngineUrl, accessTokenSecret, workflowQueue }).listen(port, () => {
-  console.log(`Backend listening on port ${port}`);
+  logger.info("backend.started", { port });
 });
 
 async function shutDown() {

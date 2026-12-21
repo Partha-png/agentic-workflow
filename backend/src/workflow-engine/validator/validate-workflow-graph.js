@@ -22,8 +22,11 @@ export function validateWorkflowGraph(graph) {
   if (parsedInput.data.nodes.length === 0) {
     errors.push({ code: "EMPTY_WORKFLOW", message: "Add at least one node to the workflow" });
   }
-  if (!parsedInput.data.nodes.some((node) => getNodeDefinition(node.type)?.kind === "trigger")) {
+  const triggerNodes = parsedInput.data.nodes.filter((node) => getNodeDefinition(node.type)?.kind === "trigger");
+  if (triggerNodes.length === 0) {
     errors.push({ code: "MISSING_TRIGGER", message: "A workflow must contain at least one trigger node" });
+  } else if (triggerNodes.length > 1) {
+    errors.push({ code: "MULTIPLE_TRIGGERS", message: "A workflow must contain exactly one trigger node" });
   }
 
   for (const node of parsedInput.data.nodes) {
@@ -44,6 +47,16 @@ export function validateWorkflowGraph(graph) {
         });
       }
     }
+  }
+
+  const configuredAiLimit = Number.parseInt(process.env.MAX_AI_NODES_PER_EXECUTION || "20", 10);
+  const maxAiNodes = Number.isInteger(configuredAiLimit) && configuredAiLimit > 0 ? configuredAiLimit : 20;
+  const aiNodeCount = parsedInput.data.nodes.filter((node) => getNodeDefinition(node.type)?.kind === "action" && node.type.startsWith("ai.")).length;
+  if (aiNodeCount > maxAiNodes) {
+    errors.push({
+      code: "AI_NODE_LIMIT_EXCEEDED",
+      message: `A workflow can contain at most ${maxAiNodes} AI nodes per execution`,
+    });
   }
 
   for (const edge of parsedInput.data.edges) {

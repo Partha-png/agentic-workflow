@@ -16,11 +16,20 @@ services:
       context: ./backend
     environment:
       PORT: ${BACKEND_PORT:-3000}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      AI_ENGINE_URL: ${AI_ENGINE_URL:-http://ai-engine:8000}
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
+      REDIS_URL: ${COMPOSE_REDIS_URL:-redis://redis:6379}
+      AI_ENGINE_URL: http://ai-engine:8000
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-only-access-secret-change-before-deploy-32chars}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      AUTH_REGISTER_RATE_LIMIT_PER_MINUTE: ${AUTH_REGISTER_RATE_LIMIT_PER_MINUTE:-5}
+      AUTH_LOGIN_RATE_LIMIT_PER_MINUTE: ${AUTH_LOGIN_RATE_LIMIT_PER_MINUTE:-10}
+      WORKFLOW_EXECUTE_RATE_LIMIT_PER_MINUTE: ${WORKFLOW_EXECUTE_RATE_LIMIT_PER_MINUTE:-30}
+      MAX_AI_NODES_PER_EXECUTION: ${MAX_AI_NODES_PER_EXECUTION:-20}
+      WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-}
+      WEBHOOK_BASE_URL: ${WEBHOOK_BASE_URL:-http://localhost:3000}
+      WEBHOOK_RATE_LIMIT_PER_MINUTE: ${WEBHOOK_RATE_LIMIT_PER_MINUTE:-120}
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
     ports:
       - "3000:3000"
     depends_on:
@@ -43,7 +52,7 @@ services:
       context: ./backend
     command: ["npm", "run", "prisma:migrate"]
     environment:
-      DATABASE_URL: ${DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
     depends_on:
       postgres:
         condition: service_healthy
@@ -55,15 +64,21 @@ services:
     environment:
       PORT: ${AI_ENGINE_PORT:-8000}
       AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      OPENROUTER_DEFAULT_MODEL: ${OPENROUTER_DEFAULT_MODEL:-}
-      OPENROUTER_GENERATE_MODEL: ${OPENROUTER_GENERATE_MODEL:-}
-      OPENROUTER_CLASSIFY_MODEL: ${OPENROUTER_CLASSIFY_MODEL:-}
-      OPENROUTER_SUMMARIZE_MODEL: ${OPENROUTER_SUMMARIZE_MODEL:-}
-      OPENROUTER_EXTRACT_MODEL: ${OPENROUTER_EXTRACT_MODEL:-}
-      OPENROUTER_TIMEOUT_SECONDS: ${OPENROUTER_TIMEOUT_SECONDS:-45}
-      OPENROUTER_MAX_ATTEMPTS: ${OPENROUTER_MAX_ATTEMPTS:-2}
-      OPENROUTER_MAX_COMPLETION_TOKENS: ${OPENROUTER_MAX_COMPLETION_TOKENS:-1000}
+      HF_ROUTER_BASE_URL: ${HF_ROUTER_BASE_URL:-https://router.huggingface.co/v1}
+      HF_DEFAULT_MODEL: ${HF_DEFAULT_MODEL:-deepseek-ai/DeepSeek-R1:fastest}
+      HF_GENERATE_MODEL: ${HF_GENERATE_MODEL:-}
+      HF_CLASSIFY_MODEL: ${HF_CLASSIFY_MODEL:-}
+      HF_SUMMARIZE_MODEL: ${HF_SUMMARIZE_MODEL:-}
+      HF_EXTRACT_MODEL: ${HF_EXTRACT_MODEL:-}
+      HF_TIMEOUT_SECONDS: ${HF_TIMEOUT_SECONDS:-45}
+      HF_MAX_ATTEMPTS: ${HF_MAX_ATTEMPTS:-2}
+      HF_MAX_TOKENS: ${HF_MAX_TOKENS:-1000}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
+      LANGFUSE_ENABLED: ${LANGFUSE_ENABLED:-true}
+      LANGFUSE_CAPTURE_CONTENT: ${LANGFUSE_CAPTURE_CONTENT:-false}
+      LANGFUSE_TRACING_ENVIRONMENT: ${LANGFUSE_TRACING_ENVIRONMENT:-development}
     expose:
       - "8000"
     healthcheck:
@@ -81,11 +96,13 @@ services:
     environment:
       BACKEND_URL: http://backend:3000
       AI_ENGINE_URL: http://ai-engine:8000
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_URL: ${COMPOSE_REDIS_URL:-redis://redis:6379}
       AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
       AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-60000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       NODE_CONCURRENCY: ${NODE_CONCURRENCY:-4}
+      MAX_AI_NODES_PER_EXECUTION: ${MAX_AI_NODES_PER_EXECUTION:-20}
     depends_on:
       backend:
         condition: service_healthy
@@ -104,9 +121,9 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-workflow_platform}
-      POSTGRES_USER: ${POSTGRES_USER:-workflow}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-development-only}
+      POSTGRES_DB: ${COMPOSE_POSTGRES_DB:-workflow_platform}
+      POSTGRES_USER: ${COMPOSE_POSTGRES_USER:-workflow}
+      POSTGRES_PASSWORD: ${COMPOSE_POSTGRES_PASSWORD:-local-development-only}
     ports:
       - "5432:5432"
     volumes:

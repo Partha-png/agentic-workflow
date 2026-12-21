@@ -147,23 +147,67 @@
 
 ### Implemented
 - Added a FastAPI AI service with internal-key-protected generation, classification, summarization, and structured extraction endpoints.
-- Added an OpenRouter client with configurable model selection, request timeouts, bounded retries, safe provider error handling, JSON-schema response mode, and local output validation.
+- Added a Hugging Face Inference Providers client with environment-configurable model selection, request timeouts, bounded retries, safe provider error handling, JSON-schema response mode, and local output validation.
 - Added versioned task prompts and per-node model/prompt configuration.
 - Added `ai.classify`, `ai.summarize`, and `ai.extract` beside `ai.generate`; the JavaScript worker sends each node's upstream input to FastAPI and uses the validated result as the downstream node output.
 - Added AI usage persistence per execution, node, and retry attempt, including model, prompt version, input/output tokens, provider-reported cost when returned, and latency.
 - Updated the editor to accept manual-trigger JSON, poll queued execution details, and display node outputs after the worker completes.
 - Added [AI engine setup and request examples](docs/ai-engine.md), API documentation, and the usage-record migration.
 
-### Verification
-- AI-engine suite passed: 12 pytest cases covering auth, request validation, model selection, generation, classification, provider errors/retries, and structured output validation.
-- Backend suite passed: 15 Node tests, including the worker-to-AI-engine request and persisted usage callback.
-- Frontend production build passed.
-- Prisma schema validation passed; the AI usage migration was deployed to the configured PostgreSQL database; Prisma Client generation passed.
-- `docker compose config --quiet` passed.
+### Verification after per-user Hugging Face credentials
+- Frontend production build passed; Python source compilation and Node syntax checks passed.
+- Prisma Client generation and `docker compose config --quiet` passed.
+- Test suites were not run for this update.
+- The new provider-credential migration is ready, but could not be applied because PostgreSQL was not listening on `127.0.0.1:5432`. Apply migrations after starting the local database or through Compose startup.
 
 ### Live provider check
-- No OpenRouter key is configured in the project environment, so no paid/live model request was made. Set `OPENROUTER_API_KEY`, `OPENROUTER_DEFAULT_MODEL`, and the shared `AI_ENGINE_API_KEY` in `.env` before trying an AI node through the editor.
-- A real OpenRouter call is still needed to verify account credentials, model availability, provider-specific structured-output support, and real usage values.
+- No live Hugging Face request was made. Each user must save a Hugging Face token with Inference Providers permission in the editor before running an AI node. Set `HF_DEFAULT_MODEL` and the shared `AI_ENGINE_API_KEY` in `.env`.
+- A real Hugging Face call is still needed to verify the user's token, model availability, provider-specific structured-output support, and usage values.
 
 ### Next milestone
 - Milestone 8 adds a real HTTP integration node.
+
+## Milestone 8 — HTTP and webhook integrations (implementation added; migration/runtime verification pending)
+
+### Implemented
+- Added a working HTTP Request node with GET/POST/PUT/PATCH/DELETE, configurable request bodies and headers, upstream input interpolation, execution ID interpolation, bounded timeouts, and a 1 MB response cap.
+- Added public-DNS checks and blocked local/private/reserved destinations; only HTTP(S) on ports 80/443 is allowed. GET redirects are limited to three same-origin hops.
+- Added encrypted per-user HTTP header credentials using AES-256-GCM and owner-scoped create/list/delete endpoints. Secret header values are not returned by the API.
+- Added a signed Webhook trigger node, an owner-scoped endpoint discovery route, inbound execution queueing, and optional event idempotency using `Idempotency-Key`.
+- Added frontend node palette entries and config guidance for HTTP and webhook nodes.
+
+### Pending
+- Prisma Client has been regenerated for the new `IntegrationCredential` model. The new migration still needs to be applied to the local database.
+- Configure `INTEGRATION_ENCRYPTION_KEY` and `WEBHOOK_SIGNING_SECRET` before using credential storage or webhook URLs.
+- Gmail OAuth/actions remain a future integration.
+
+## Milestone 9 — Observability and hardening (implementation added; verification pending)
+
+### Implemented
+- Added generated/accepted request IDs, response `X-Request-Id`, and structured JSON logs for API requests, worker jobs, and AI-engine requests; the ID follows queued jobs into the AI service.
+- Added Redis-backed limits for registration, login, workflow starts, credential creation, and inbound webhook calls.
+- Added authenticated AI usage summaries by period/model, existing per-node usage persistence, an AI-node-per-run cap, and bounded worker/node concurrency.
+- Added a 1 MB API request limit, encrypted integration credentials, HTTP timeout/response bounds, public-network destination checks, and removal of hardcoded AI credentials from source.
+
+### Pending
+- Automated evaluation, load, and security checks have not been added or run.
+- Production deployment still needs managed secrets, proxy configuration, monitoring/alerts, and live provider/integration verification.
+
+## Milestone 10 — Langfuse AI observability (implementation added; live connection pending)
+
+### Implemented
+- Added the Langfuse Python SDK v5 to the AI engine and wired its credentials/base URL through Docker Compose.
+- Added a root AI-inference observation and a nested model-generation observation for every AI node request.
+- Correlated traces with workflow execution sessions and attached task, node ID, request ID, prompt version, environment, model, latency, token usage, provider-reported cost, and safe failure codes.
+- Propagated the authenticated workflow owner's internal ID from the worker to the AI engine for user-level usage filtering.
+- Made raw workflow input, assembled prompts, and model output capture opt-in with `LANGFUSE_CAPTURE_CONTENT`; it defaults to `false`.
+- Added graceful Langfuse client shutdown so queued trace data can flush when the AI service stops.
+
+### Pending
+- Add Langfuse project keys to `.env` and rebuild the AI-engine container to see traces in the configured Langfuse workspace.
+- Verify live ingestion, usage/cost display, and failure traces with a real Langfuse project.
+- Automated evaluation, load, and security checks remain unrun; cloud deployment is Milestone 11.
+
+## Milestone 11 — Production deployment
+
+- Publish service images, configure production secrets and managed PostgreSQL/Redis, deploy the API, worker, and AI engine, and add production monitoring and alerting.

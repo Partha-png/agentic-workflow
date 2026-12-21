@@ -5,10 +5,10 @@ from app.errors import AIEngineError
 
 
 TASK_MODEL_SETTINGS = {
-    "generate": "openrouter_generate_model",
-    "classify": "openrouter_classify_model",
-    "summarize": "openrouter_summarize_model",
-    "extract": "openrouter_extract_model",
+    "generate": ("hf_generate_model", "openrouter_generate_model"),
+    "classify": ("hf_classify_model", "openrouter_classify_model"),
+    "summarize": ("hf_summarize_model", "openrouter_summarize_model"),
+    "extract": ("hf_extract_model", "openrouter_extract_model"),
 }
 
 
@@ -20,20 +20,18 @@ def create_completion_request(
     execution_id: str,
     output_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    task_setting = TASK_MODEL_SETTINGS.get(task)
-    task_model = getattr(settings, task_setting, "") if task_setting else ""
-    model_name = model_override or task_model or settings.openrouter_default_model
+    task_settings = TASK_MODEL_SETTINGS.get(task, ())
+    task_model = next((getattr(settings, name, "") for name in task_settings if getattr(settings, name, "")), "")
+    model_name = model_override or task_model or settings.hf_default_model or settings.openrouter_default_model
     if not model_name:
-        raise AIEngineError(503, "AI_MODEL_NOT_CONFIGURED", "Configure a model on the node, for this task, or as OPENROUTER_DEFAULT_MODEL")
+        raise AIEngineError(503, "AI_MODEL_NOT_CONFIGURED", "Set HF_DEFAULT_MODEL or a task-specific HF model, or choose a model on the AI node")
 
     request_data: dict[str, Any] = {
         "model": model_name,
         "messages": messages,
-        "max_completion_tokens": settings.max_completion_tokens,
-        "metadata": {"execution_id": execution_id},
+        "max_tokens": settings.max_tokens or settings.max_completion_tokens or 1000,
     }
     if output_schema:
-        request_data["provider"] = {"require_parameters": True}
         request_data["response_format"] = {
             "type": "json_schema",
             "json_schema": {

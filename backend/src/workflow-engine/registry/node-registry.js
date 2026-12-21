@@ -1,10 +1,36 @@
 import { z } from "zod";
 
 const emptyConfig = z.record(z.string(), z.unknown());
+const httpConfig = z.object({
+  url: z.string().url().max(2048),
+  method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
+  headers: z.record(z.string(), z.string().max(4096)).optional(),
+  credentialId: z.string().min(1).max(100).optional(),
+  body: z.unknown().optional(),
+  timeoutMs: z.number().int().min(100).max(30_000).optional(),
+}).superRefine((config, context) => {
+  const protectedHeaders = /authorization|cookie|api[-_]?key|token|secret|credential|^host$|^content-length$|^connection$|^transfer-encoding$|^x-request-id$|^x-execution-id$|^x-ai-engine-key$/i;
+  for (const name of Object.keys(config.headers || {})) {
+    if (protectedHeaders.test(name)) {
+      context.addIssue({
+        code: "custom",
+        path: ["headers", name],
+        message: "Store authentication headers as an encrypted integration credential",
+      });
+    }
+  }
+});
 
 export const nodeRegistry = {
   "trigger.manual": {
     label: "Manual trigger",
+    kind: "trigger",
+    configSchema: emptyConfig,
+    inputHandles: [],
+    outputHandles: ["output"],
+  },
+  "trigger.webhook": {
+    label: "Webhook trigger",
     kind: "trigger",
     configSchema: emptyConfig,
     inputHandles: [],
@@ -63,10 +89,7 @@ export const nodeRegistry = {
   "integration.http": {
     label: "HTTP request",
     kind: "integration",
-    configSchema: z.object({
-      url: z.string().url(),
-      method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]).default("GET"),
-    }),
+    configSchema: httpConfig,
     inputHandles: ["input"],
     outputHandles: ["output"],
   },

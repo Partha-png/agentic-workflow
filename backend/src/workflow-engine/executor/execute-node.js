@@ -1,3 +1,5 @@
+import { executeHttpRequest } from "./http-request.js";
+
 function readPath(value, path) {
   let currentValue = value;
   for (const part of path.split(".")) {
@@ -23,7 +25,7 @@ function evaluateCondition(input, config) {
 }
 
 export async function executeNode(node, input, context, hooks = {}) {
-  if (node.type === "trigger.manual") return context.triggerInput;
+  if (node.type === "trigger.manual" || node.type === "trigger.webhook") return context.triggerInput;
 
   if (node.type === "logic.condition") {
     const matched = evaluateCondition(input, node.config);
@@ -34,6 +36,11 @@ export async function executeNode(node, input, context, hooks = {}) {
     const message = node.config.message || JSON.stringify(input);
     await hooks.log?.(node.id, "info", message);
     return input;
+  }
+
+  if (node.type === "integration.http") {
+    if (hooks.executeIntegration) return hooks.executeIntegration(node, input, context, hooks);
+    return executeHttpRequest(node, input, context, hooks);
   }
 
   const aiTaskByNodeType = {
@@ -47,6 +54,8 @@ export async function executeNode(node, input, context, hooks = {}) {
     const aiEngineUrl = (process.env.AI_ENGINE_URL || "http://localhost:8000").replace(/\/$/, "");
     const internalKey = process.env.AI_ENGINE_API_KEY;
     if (!internalKey) throw new Error("AI_ENGINE_API_KEY is not configured for the workflow worker");
+    const providerKey = await hooks.getAiProviderKey?.();
+    if (!providerKey) throw new Error("Save your Hugging Face API token in AI provider settings before running AI nodes");
 
     const requestBody = {
       execution_id: context.executionId,
@@ -62,6 +71,11 @@ export async function executeNode(node, input, context, hooks = {}) {
       headers: {
         "content-type": "application/json",
         "x-ai-engine-key": internalKey,
+        "x-ai-provider-key": providerKey,
+        "x-request-id": context.requestId || context.executionId,
+        "x-execution-id": context.executionId,
+        "x-node-id": node.id,
+        ...(context.userId ? { "x-user-id": context.userId } : {}),
       },
       body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(Number(process.env.AI_ENGINE_TIMEOUT_MS || 60000)),
@@ -75,10 +89,6 @@ export async function executeNode(node, input, context, hooks = {}) {
     }
     await hooks.onUsage?.(node.id, payload.usage);
     return payload.result;
-  }
-
-  if (node.type === "integration.http") {
-    throw new Error("HTTP integration nodes are introduced in Milestone 8");
   }
 
   throw new Error(`No executor is registered for node type ${node.type}`);

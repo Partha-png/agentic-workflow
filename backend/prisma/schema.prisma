@@ -46,6 +46,7 @@ model User {
   workflows     Workflow[]
   executions    WorkflowExecution[]
   usageRecords  UsageRecord[]
+  integrationCredentials IntegrationCredential[]
 
   @@index([createdAt])
 }
@@ -166,4 +167,19 @@ model UsageRecord {
   @@unique([executionId, nodeId, attemptNumber])
   @@index([userId, createdAt])
   @@index([executionId, nodeId])
+}
+
+model IntegrationCredential {
+  id              String   @id @default(cuid())
+  userId          String
+  name            String   @db.VarChar(100)
+  provider        String?  @db.VarChar(50)
+  encryptedHeaders String  @db.Text
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, name])
+  @@unique([userId, provider])
+  @@index([userId, createdAt])
 }

@@ -16,7 +16,7 @@ function getNodeInput(nodeId, graph, context, activeIncomingEdges) {
 }
 
 /** Run a validated graph with bounded concurrency and persist transitions through hooks. */
-export async function runWorkflow({ graph: rawGraph, workflowId, executionId, triggerInput = null, concurrency = 4, hooks = {}, completedNodeOutputs = {}, shouldCancel = async () => false }) {
+export async function runWorkflow({ graph: rawGraph, workflowId, executionId, requestId, userId, triggerInput = null, concurrency = 4, hooks = {}, completedNodeOutputs = {}, shouldCancel = async () => false }) {
   const validation = validateWorkflowGraph(rawGraph);
   if (!validation.isValid) {
     return { status: "FAILED", errorMessage: "Workflow graph validation failed", validation, nodeStatuses: {} };
@@ -24,7 +24,7 @@ export async function runWorkflow({ graph: rawGraph, workflowId, executionId, tr
 
   const graph = parseWorkflowGraph(rawGraph);
   const sortResult = topologicalSort(graph.adjacencyList);
-  const context = createExecutionContext({ workflowId, executionId, triggerInput });
+  const context = createExecutionContext({ workflowId, executionId, requestId, userId, triggerInput });
   const remainingIncoming = new Map();
   const activeIncomingCount = new Map();
   const activeIncomingEdges = new Set();
@@ -104,6 +104,12 @@ export async function runWorkflow({ graph: rawGraph, workflowId, executionId, tr
             await hooks.onLog?.(logNodeId, level, message);
           },
           onUsage: async (usageNodeId, usage) => hooks.onUsage?.(usageNodeId, usage),
+          getAiProviderKey: hooks.getAiProviderKey
+            ? () => hooks.getAiProviderKey()
+            : undefined,
+          executeIntegration: hooks.executeIntegration
+            ? (integrationNode, nodeInput, nodeContext, executorHooks) => hooks.executeIntegration(integrationNode, nodeInput, nodeContext, executorHooks)
+            : undefined,
         });
         context.nodeOutputs.set(nodeId, output);
         context.nodeStatuses.set(nodeId, "COMPLETED");

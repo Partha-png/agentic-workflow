@@ -1,6 +1,6 @@
 # Workflow Graph Engine
 
-Milestones 4–6 implement graph parsing, validation, scheduling, and background execution.
+
 
 ## Graph processing
 

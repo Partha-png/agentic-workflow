@@ -1,6 +1,10 @@
 # Workflow Engine and Worker
 
+<<<<<<< HEAD
 The workflow engine validates a saved graph, schedules nodes when their dependencies are satisfied, and records the result of each node. The API accepts execution requests; a separate worker processes them from the BullMQ queue.
+=======
+
+>>>>>>> 65271bc357310699f23733d4cb070c0f735ae10b
 
 ## Graph representation
 

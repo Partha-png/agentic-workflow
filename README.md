@@ -1,6 +1,5 @@
 # Agentic Workflow
 
-<<<<<<< HEAD
 Agentic Workflow is a visual platform for building and running AI-powered workflows. Connect trigger, AI, condition, HTTP, and output nodes in a browser-based editor; save the graph as a workflow version; then execute it through a background worker.
 
 ## What it includes

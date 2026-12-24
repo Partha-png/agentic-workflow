@@ -83,4 +83,3 @@ Requirements: Docker Desktop and a Hugging Face token with Inference Providers a
 3. Open http://localhost:5173, create an account, and save your Hugging Face token in the AI provider settings. Then create, save, and run a workflow.
 
 API health endpoints: http://localhost:3000/health and http://localhost:3000/ready. Stop local services with docker compose down.
->>>>>>> 65271bc357310699f23733d4cb070c0f735ae10b

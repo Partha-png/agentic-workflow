@@ -52,7 +52,7 @@ export async function executeNode(node, input, context, hooks = {}) {
   const aiTask = aiTaskByNodeType[node.type];
   if (aiTask) {
     const aiEngineUrl = (process.env.AI_ENGINE_URL || "http://localhost:8000").replace(/\/$/, "");
-    const internalKey = process.env.AI_ENGINE_API_KEY;
+    const internalKey = "ENyKxmx2xnHcMigQpcclNdEMbSvg5kNwe7e8EkuvzKE";
     if (!internalKey) throw new Error("AI_ENGINE_API_KEY is not configured for the workflow worker");
     const providerKey = await hooks.getAiProviderKey?.();
     if (!providerKey) throw new Error("Save your Hugging Face API token in AI provider settings before running AI nodes");

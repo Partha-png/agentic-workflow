@@ -103,8 +103,17 @@ class HuggingFaceRouterClient:
             if response.status_code in (401, 403):
                 raise AIEngineError(502, "AI_PROVIDER_AUTH_FAILED", "Hugging Face rejected the saved API token ai auth failure")
             if response.is_error:
-                raise AIEngineError(502, "AI_PROVIDER_REQUEST_FAILED", "Hugging Face rejected the inference request huggingfaceapi failure")
-
+                
+                try:
+                    error_detail = response.json().get("error", response.text)
+                except ValueError:
+                    error_detail = response.text
+                print(f"HF Error [{response.status_code}]: {error_detail}")
+                raise AIEngineError(
+                       502,
+                        "AI_PROVIDER_REQUEST_FAILED",
+                        f"Hugging Face API failure ({response.status_code}): {error_detail}"
+                    )
             try:
                 return response.json()
             except (ValueError, json.JSONDecodeError) as error:

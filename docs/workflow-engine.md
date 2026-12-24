@@ -1,40 +1,56 @@
-# Workflow Graph Engine
+# Workflow Engine and Worker
 
-Milestones 4–6 implement graph parsing, validation, scheduling, and background execution.
+The workflow engine validates a saved graph, schedules nodes when their dependencies are satisfied, and records the result of each node. The API accepts execution requests; a separate worker processes them from the BullMQ queue.
 
-## Graph processing
+## Graph representation
 
-`parseWorkflowGraph` validates the graph's basic shape and builds:
+A workflow version stores a graph with `nodes` and `edges`. Each node has an ID, type, label, position, and JSON configuration. Edges connect node IDs and may identify an output handle, such as the `true` or `false` branch of a condition node.
+
+`parseWorkflowGraph` builds indexes used during validation and execution:
 
 - `nodesById` for direct node lookup.
-- `adjacencyList`, mapping each node to downstream nodes.
-- `reverseAdjacencyList`, mapping each node to upstream nodes.
-- `dependencies`, containing the upstream node IDs each node waits for.
+- `adjacencyList` for downstream nodes.
+- `reverseAdjacencyList` for upstream nodes.
+- `dependencies` for the upstream node IDs each node must wait for.
 
 For `A -> B -> C`, adjacency is `A:[B], B:[C], C:[]`; dependencies are `A:[], B:[A], C:[B]`.
 
-## Validation
+## Validation and ordering
 
-The node registry defines the known node type, category, supported handles, and configuration schema. Validation checks the graph shape, IDs, node types, required configuration, trigger presence, valid handles, self-connections, endpoints, graph size, and cycles. The API returns errors and a topological order from `POST /api/v1/workflows/:id/validate`.
+The node registry defines supported node types, categories, handles, and configuration schemas. Validation checks graph shape, unique IDs, node types and configuration, trigger count, edge endpoints and handles, self-connections, graph size, and cycles.
 
-## Topological sorting
+Kahn's topological sort counts incoming edges, then repeatedly removes nodes with no remaining dependencies. For `A -> B -> C`, the order is `[A, B, C]`. A cycle such as `A -> B -> A` leaves nodes unprocessed and is rejected.
 
-Kahn's algorithm counts each node's incoming edges, queues nodes with zero dependencies, then removes their outgoing edges as they are visited. If the result contains fewer nodes than the graph, at least one cycle exists. For example, `A -> B -> C` sorts as `[A, B, C]`; `A -> B -> A` is rejected as cyclic.
+The authenticated `POST /api/v1/workflows/:id/validate` route returns validation errors and, for a valid graph, a topological order.
 
-## Execution context
+## Scheduling and node results
 
-`createExecutionContext` creates per-run containers for workflow/execution IDs, trigger input, node outputs, node statuses, logs, and start time. The scheduler and worker populate these values during a run.
+The scheduler starts ready nodes up to the configured node-concurrency limit. A node becomes ready after all required upstream nodes finish. A condition node compares its configured field, operator, and value, then selects its `true` or `false` handle. Nodes on the other branch are recorded as `SKIPPED`.
 
-The registry describes node types and validation rules. The scheduler and executor run manual/webhook triggers, condition/output nodes, AI nodes through FastAPI, and HTTP request integrations.
+The per-run execution context holds workflow and execution IDs, trigger input, node outputs and statuses, logs, and timing. Node inputs are assembled from trigger input and upstream outputs. Completed node outputs are persisted and can be restored when a queued job retries, so a retry can continue from unfinished work.
 
-## Initial execution behavior (Milestone 5)
+## Queue and worker lifecycle
 
-`runWorkflow` starts nodes whose dependencies are satisfied, with a configurable concurrency cap. It waits for an execution batch to finish before scheduling newly ready downstream nodes. A condition node uses a small safe comparison config (`field`, `operator`, `value`) and emits the `true` or `false` handle; nodes on the other branch become `SKIPPED`.
+1. The authenticated execute endpoint checks ownership and selects the latest saved workflow version.
+2. The API creates a `PENDING` execution and its pending node records in PostgreSQL.
+3. The API adds a BullMQ job to Redis, using the execution ID as the job ID, then returns the execution to the frontend.
+4. The worker loads that immutable workflow version and runs the scheduler.
+5. The worker persists node inputs, outputs, errors, status changes, logs, and AI usage in PostgreSQL.
+6. The frontend polls the execution detail endpoint for updated state and results.
 
-Manual triggers use the execute API. A webhook trigger gets a signed URL from `GET /api/v1/workflows/:id/webhooks`; the URL signs the owner, workflow, and trigger node, and an incoming JSON body becomes trigger input. A webhook `Idempotency-Key` is hashed and scoped to that trigger to protect against provider retries.
+BullMQ retries failed jobs up to three attempts with exponential backoff. Per-user idempotency keys make repeated execute requests return the existing execution when the request is identical. Reusing a key with different workflow/input details is rejected.
 
-The HTTP Request executor supports GET/POST/PUT/PATCH/DELETE, input interpolation, encrypted user credentials, bounded timeouts/response bodies, and public-address checks to reduce SSRF risk. Mutating requests receive a stable `Idempotency-Key` derived from execution and node IDs. Non-2xx responses are returned as node data, allowing downstream conditions to inspect the response. This is still at-least-once queue processing; external APIs must honor idempotency keys if they perform side effects.
+Cancellation removes a queued job when possible. A running execution checks for cancellation between scheduler batches and stops starting new nodes after it observes the request. Nodes already running in the current batch are allowed to finish.
 
-AI nodes call the FastAPI service described in [the AI engine guide](ai-engine.md). The authenticated execute endpoint stores a pending execution, then adds a BullMQ job with the execution ID as its deduplication key. A separate worker loads the immutable workflow version and persists run status, node inputs/outputs/errors, logs, and AI usage. Queue jobs retry up to three times with exponential backoff; completed nodes are restored from the database so a retry can continue from unfinished work.
+Queue processing is at-least-once. Nodes that cause external side effects use a stable idempotency key derived from the execution and node IDs; an external service must honor that key to prevent duplicate effects.
 
-The execution API supports per-user history, detail, ordered logs, and cancellation. Pending jobs are removed from the queue when possible. Running jobs check for cancellation between scheduler batches and do not start additional nodes once a request is observed. A node already in the current batch is allowed to finish.
+## Supported node behavior
+
+- **Manual trigger:** starts from JSON submitted to the execute endpoint.
+- **Webhook trigger:** starts from a signed inbound URL; the JSON request body becomes trigger input.
+- **AI nodes:** call the FastAPI service for generation, classification, summarization, or extraction.
+- **Condition:** chooses a branch based on an upstream value.
+- **HTTP request:** sends a bounded outbound request and returns response metadata/body as node data.
+- **Output/log:** records a readable result in the execution log.
+
+See [the API reference](api-spec.md) for request shapes and [the AI engine guide](ai-engine.md) for model calls.

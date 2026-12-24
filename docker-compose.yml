@@ -4,6 +4,7 @@ services:
       context: ./frontend
     environment:
       VITE_API_BASE_URL: ${VITE_API_BASE_URL:-/api}
+      VITE_API_PROXY_TARGET: ${VITE_API_PROXY_TARGET:-http://backend:3000}
     ports:
       - "5173:5173"
     depends_on:
@@ -14,14 +15,17 @@ services:
   backend:
     build:
       context: ./backend
+    command: ["npm", "run", "dev"]
+    volumes:
+      - ./backend/src:/app/src
     environment:
       PORT: ${BACKEND_PORT:-3000}
       DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
       REDIS_URL: ${COMPOSE_REDIS_URL:-redis://redis:6379}
       AI_ENGINE_URL: http://ai-engine:8000
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-only-access-secret-change-before-deploy-32chars}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-nFd0cu12dRCciIJ5voD4Esjvm8AQldZl0QJ8nOogEks=}
       REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-30}
-      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-HNkQ/8bJOOdrNIFKUckk+zZqAoBjEotREOPETIv2Dr4=}
       AUTH_REGISTER_RATE_LIMIT_PER_MINUTE: ${AUTH_REGISTER_RATE_LIMIT_PER_MINUTE:-5}
       AUTH_LOGIN_RATE_LIMIT_PER_MINUTE: ${AUTH_LOGIN_RATE_LIMIT_PER_MINUTE:-10}
       WORKFLOW_EXECUTE_RATE_LIMIT_PER_MINUTE: ${WORKFLOW_EXECUTE_RATE_LIMIT_PER_MINUTE:-30}
@@ -63,13 +67,13 @@ services:
       context: ./ai-engine
     environment:
       PORT: ${AI_ENGINE_PORT:-8000}
-      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
+      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-ENyKxmx2xnHcMigQpcclNdEMbSvg5kNwe7e8EkuvzKE}
       HF_ROUTER_BASE_URL: ${HF_ROUTER_BASE_URL:-https://router.huggingface.co/v1}
-      HF_DEFAULT_MODEL: ${HF_DEFAULT_MODEL:-deepseek-ai/DeepSeek-R1:fastest}
-      HF_GENERATE_MODEL: ${HF_GENERATE_MODEL:-}
-      HF_CLASSIFY_MODEL: ${HF_CLASSIFY_MODEL:-}
-      HF_SUMMARIZE_MODEL: ${HF_SUMMARIZE_MODEL:-}
-      HF_EXTRACT_MODEL: ${HF_EXTRACT_MODEL:-}
+      HF_DEFAULT_MODEL: ${HF_DEFAULT_MODEL:-openai/gpt-oss-120b}
+      HF_GENERATE_MODEL: ${HF_GENERATE_MODEL:-openai/gpt-oss-120b}
+      HF_CLASSIFY_MODEL: ${HF_CLASSIFY_MODEL:-openai/gpt-oss-120b}
+      HF_SUMMARIZE_MODEL: ${HF_SUMMARIZE_MODEL:-openai/gpt-oss-120b}
+      HF_EXTRACT_MODEL: ${HF_EXTRACT_MODEL:-openai/gpt-oss-120b}
       HF_TIMEOUT_SECONDS: ${HF_TIMEOUT_SECONDS:-45}
       HF_MAX_ATTEMPTS: ${HF_MAX_ATTEMPTS:-2}
       HF_MAX_TOKENS: ${HF_MAX_TOKENS:-1000}
@@ -92,13 +96,16 @@ services:
   workflow-worker:
     build:
       context: ./backend
-    command: ["npm", "run", "worker"]
+    command: ["npm", "run", "worker:dev"]
+    volumes:
+      - ./backend/src:/app/src
     environment:
       BACKEND_URL: http://backend:3000
+      DATABASE_URL: ${COMPOSE_DATABASE_URL:-postgresql://workflow:local-development-only@postgres:5432/workflow_platform}
       AI_ENGINE_URL: http://ai-engine:8000
       REDIS_URL: ${COMPOSE_REDIS_URL:-redis://redis:6379}
-      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-}
-      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
+      AI_ENGINE_API_KEY: ${AI_ENGINE_API_KEY:-ENyKxmx2xnHcMigQpcclNdEMbSvg5kNwe7e8EkuvzKE}
+      INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-HNkQ/8bJOOdrNIFKUckk+zZqAoBjEotREOPETIv2Dr4=}
       AI_ENGINE_TIMEOUT_MS: ${AI_ENGINE_TIMEOUT_MS:-60000}
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
       NODE_CONCURRENCY: ${NODE_CONCURRENCY:-4}

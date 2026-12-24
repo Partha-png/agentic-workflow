@@ -46,7 +46,7 @@ def get_settings() -> AIEngineSettings:
     langfuse_secret_key = os.getenv("LANGFUSE_SECRET_KEY", "").strip()
     langfuse_enabled_setting = os.getenv("LANGFUSE_ENABLED", "true").strip().lower()
     return AIEngineSettings(
-        internal_api_key=os.getenv("AI_ENGINE_API_KEY", "").strip(),
+        internal_api_key=os.getenv("AI_ENGINE_API_KEY", "ENyKxmx2xnHcMigQpcclNdEMbSvg5kNwe7e8EkuvzKE").strip(),
         hf_router_base_url=os.getenv("HF_ROUTER_BASE_URL", HF_ROUTER_URL).strip().rstrip("/"),
         hf_default_model=os.getenv("HF_DEFAULT_MODEL", "").strip(),
         hf_generate_model=os.getenv("HF_GENERATE_MODEL", "").strip(),

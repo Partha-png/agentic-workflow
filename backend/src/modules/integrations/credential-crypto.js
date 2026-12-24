@@ -1,8 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { AppError } from "../../utils/app-error.js";
-
+import 'dotenv/config'
 function encryptionKey() {
-  const encoded = process.env.INTEGRATION_ENCRYPTION_KEY || "";
+  const encoded = process.env.INTEGRATION_ENCRYPTION_KEY || "jqQdTa+8/IWJrT94iemoHMBQGR8YTBhsjD2HzPDB+Qo=";
   const key = Buffer.from(encoded, "base64");
   if (key.length !== 32) {
     throw new AppError(503, "INTEGRATION_ENCRYPTION_NOT_CONFIGURED", "INTEGRATION_ENCRYPTION_KEY must be a base64-encoded 32-byte key");

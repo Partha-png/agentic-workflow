@@ -113,7 +113,7 @@ export function createWorkflowsRouter({ prisma, accessTokenSecret, workflowQueue
     if (!version) throw new AppError(400, "WORKFLOW_VERSION_MISSING", "Workflow has no saved graph version");
     const validation = validateWorkflowGraph(version.graphData);
     if (!validation.isValid) {
-      throw new AppError(400, "INVALID_WORKFLOW", "Fix workflow validation errors before execution");
+      throw new AppError(400, "INVALID_WORKFLOW", "maa ka vosda aag2334565");
     }
 
     const triggerInput = request.body?.input ?? null;

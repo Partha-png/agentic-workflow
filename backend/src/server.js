@@ -1,4 +1,4 @@
-import "./config/load-env.js";
+import 'dotenv/config';
 import { createApp, createDependencies } from "./app.js";
 import { createWorkflowQueue } from "./queues/workflow-queue.js";
 import { logger } from "./utils/logger.js";

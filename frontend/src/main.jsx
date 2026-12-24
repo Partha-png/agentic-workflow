@@ -8,6 +8,9 @@ import "@xyflow/react/dist/style.css";
 import "./style.css";
 
 const API_ROOT = `${import.meta.env.VITE_API_BASE_URL || "/api"}/v1`;
+let activeAccessToken = null;
+let refreshInFlight = null;
+let handleExpiredSession = () => {};
 const STARTER_NODE = { id: crypto.randomUUID(), type: "trigger.manual", label: "Manual trigger", position: { x: 220, y: 180 }, config: {} };
 const PALETTE_NODES = [
   { type: "trigger.manual", label: "Manual trigger" },
@@ -19,6 +22,22 @@ const PALETTE_NODES = [
   { type: "logic.condition", label: "Condition" },
   { type: "integration.http", label: "HTTP request" },
   { type: "output.log", label: "Output" },
+];
+const NODE_META = {
+  "trigger.manual": { category: "Trigger", icon: "▶", description: "Start a workflow run", tone: "violet" },
+  "trigger.webhook": { category: "Trigger", icon: "↗", description: "Start from an incoming event", tone: "blue" },
+  "ai.generate": { category: "AI model", icon: "✦", description: "Generate a response", tone: "purple" },
+  "ai.classify": { category: "AI model", icon: "✳", description: "Choose a category", tone: "purple" },
+  "ai.summarize": { category: "AI model", icon: "≋", description: "Summarize the input", tone: "purple" },
+  "ai.extract": { category: "AI model", icon: "⌘", description: "Extract structured data", tone: "purple" },
+  "logic.condition": { category: "Logic", icon: "◇", description: "Choose a path", tone: "amber" },
+  "integration.http": { category: "Integration", icon: "⇄", description: "Send an HTTP request", tone: "cyan" },
+  "output.log": { category: "Output", icon: "▤", description: "Write a result to logs", tone: "green" },
+};
+const PALETTE_GROUPS = [
+  { label: "Triggers", types: ["trigger.manual", "trigger.webhook"] },
+  { label: "AI", types: ["ai.generate", "ai.classify", "ai.summarize", "ai.extract"] },
+  { label: "Logic & tools", types: ["logic.condition", "integration.http", "output.log"] },
 ];
 
 function buildWorkflowGraph(nodes, edges) {
@@ -52,32 +71,74 @@ function formatNodeOutput(value) {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 
-async function apiRequest(path, { method = "GET", body, token, allowErrorResponse = false } = {}) {
+async function refreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = apiRequest("/auth/refresh", { method: "POST", retryAuth: false })
+      .then((session) => {
+        activeAccessToken = session.accessToken;
+        return session;
+      })
+      .catch((error) => {
+        if (error.status === 401) {
+          activeAccessToken = null;
+          handleExpiredSession();
+          throw new Error("Your session has expired. Please sign in again.");
+        }
+        throw error;
+      })
+      .finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+}
+
+async function refreshAccessToken() {
+  const session = await refreshSession();
+  return session.accessToken;
+}
+
+async function apiRequest(path, { method = "GET", body, token, allowErrorResponse = false, retryAuth = true } = {}) {
+  const requestToken = token ? (activeAccessToken || token) : null;
   const headers = {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  if (token) headers.authorization = `Bearer ${token}`;
+  if (requestToken) headers.authorization = `Bearer ${requestToken}`;
   const response = await fetch(`${API_ROOT}${path}`, {
     method, headers, credentials: "include", cache: "no-store",
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok && !allowErrorResponse) throw new Error(result.error?.message || `Request failed (${response.status})`);
+  if (response.status === 401 && requestToken && retryAuth) {
+    const refreshedToken = await refreshAccessToken();
+    return apiRequest(path, { method, body, token: refreshedToken, allowErrorResponse, retryAuth: false });
+  }
+  if (!response.ok && !allowErrorResponse) {
+    const error = new Error(result.error?.message || `Request failed (${response.status})`);
+    error.status = response.status;
+    throw error;
+  }
   return result.data;
 }
 
 function WorkflowNode({ data, selected }) {
-  return <div className={`flow-node ${selected ? "selected" : ""}`}>
-    <Handle type="target" position={Position.Left} />
-    <span className="node-type">{data.nodeType}</span><strong>{data.label || "Workflow node"}</strong>
+  const meta = NODE_META[data.nodeType] || { category: "Workflow", icon: "◇", description: "Workflow step", tone: "violet" };
+  return <div className={`flow-node tone-${meta.tone} ${selected ? "selected" : ""}`}>
+    <Handle className="flow-handle" type="target" position={Position.Left} />
+    <div className="flow-node-heading">
+      <span className="flow-node-icon" aria-hidden="true">{meta.icon}</span>
+      <span className="node-type">{meta.category}</span>
+    </div>
+    <strong>{data.label || "Workflow node"}</strong>
+    <span className="node-description">{meta.description}</span>
     {data.nodeType === "logic.condition" ? <>
-      <Handle id="true" type="source" position={Position.Right} style={{ top: "35%", background: "#23845b" }} />
-      <Handle id="false" type="source" position={Position.Right} style={{ top: "70%", background: "#b84c56" }} />
-    </> : <Handle type="source" position={Position.Right} />}
+      <span className="branch-label branch-true">true</span>
+      <span className="branch-label branch-false">false</span>
+      <Handle className="flow-handle handle-true" id="true" type="source" position={Position.Right} style={{ top: "39%" }} />
+      <Handle className="flow-handle handle-false" id="false" type="source" position={Position.Right} style={{ top: "72%" }} />
+    </> : <Handle className="flow-handle" type="source" position={Position.Right} />}
   </div>;
 }
 const nodeTypes = { workflow: WorkflowNode };
 
-function AuthScreen({ onAuthenticated }) {
+function AuthScreen({ onAuthenticated, theme, onToggleTheme }) {
   const [mode, setMode] = React.useState("login");
   const [form, setForm] = React.useState({ name: "", email: "", password: "" });
   const [error, setError] = React.useState("");
@@ -95,22 +156,26 @@ function AuthScreen({ onAuthenticated }) {
     finally { setBusy(false); }
   }
 
-  return <main className="auth-page"><form className="auth-card" onSubmit={submit}>
-    <p className="eyebrow">AI Workflow Platform</p>
-    <h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1>
-    <p className="muted">Sign in to design and save workflows.</p>
-    {mode === "register" && <label>Name<input required maxLength="100" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>}
-    <label>Email<input type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
-    <label>Password<input type="password" minLength="8" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
-    {error && <p className="error-message" role="alert">{error}</p>}
-    <button className="primary-button" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Register"}</button>
-    <button className="text-button" type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
-      {mode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
+  return <main className="auth-page">
+    <button className="theme-toggle auth-theme-toggle" type="button" onClick={onToggleTheme} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
+      <span aria-hidden="true">{theme === "dark" ? "☼" : "☾"}</span><span>{theme === "dark" ? "Light" : "Dark"}</span>
     </button>
-  </form></main>;
+    <form className="auth-card" onSubmit={submit}>
+      <div className="auth-brand"><span className="brand-mark">A</span><span className="eyebrow">AI Workflow Platform</span></div>
+      <div className="auth-copy"><h1>{mode === "login" ? "Welcome back" : "Create your account"}</h1><p className="muted">Sign in to design and run your workflows.</p></div>
+      {mode === "register" && <label>Name<input required maxLength="100" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label>}
+      <label>Email<input type="email" required value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></label>
+      <label>Password<input type="password" minLength="8" required value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></label>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <button className="primary-button" disabled={busy}>{busy ? "Please wait…" : mode === "login" ? "Sign in" : "Register"}</button>
+      <button className="text-button" type="button" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
+        {mode === "login" ? "New here? Create an account" : "Already registered? Sign in"}
+      </button>
+    </form>
+  </main>;
 }
 
-function Editor({ token, user, onLogout }) {
+function Editor({ token, user, onLogout, theme, onToggleTheme }) {
   const [workflows, setWorkflows] = React.useState([]);
   const [workflowId, setWorkflowId] = React.useState(null);
   const [workflowName, setWorkflowName] = React.useState("Untitled workflow");
@@ -198,7 +263,7 @@ function Editor({ token, user, onLogout }) {
         id: node.id, type: "workflow", position: node.position,
         data: { label: node.label || node.type, nodeType: node.type, config: node.config || {} },
       }));
-      const editorEdges = graph.edges.map((edge) => ({ ...edge }));
+      const editorEdges = graph.edges.map((edge) => ({ ...edge, type: "smoothstep", animated: true }));
       setNodes(editorNodes);
       setEdges(editorEdges);
       setSavedSnapshot(workflowSnapshot(workflow.name, workflow.description, editorNodes, editorEdges));
@@ -316,8 +381,10 @@ function Editor({ token, user, onLogout }) {
   }
 
   const selectedNode = nodes.find((node) => node.id === selectedNodeId);
+  const isSaved = Boolean(workflowId) && workflowSnapshot(workflowName, description, nodes, edges) === savedSnapshot;
   return <ReactFlowProvider><WorkflowCanvas
     user={user} workflows={workflows} loading={loading} workflowId={workflowId}
+    theme={theme} onToggleTheme={onToggleTheme} isSaved={isSaved}
     aiProviderKeyConfigured={aiProviderKeyConfigured} aiProviderKeyInput={aiProviderKeyInput} setAiProviderKeyInput={setAiProviderKeyInput}
     aiProviderKeyBusy={aiProviderKeyBusy} aiProviderKeyMessage={aiProviderKeyMessage} onSaveAiProviderKey={saveAiProviderKey} onRemoveAiProviderKey={removeAiProviderKey}
     workflowName={workflowName} setWorkflowName={setWorkflowName} description={description} setDescription={setDescription}
@@ -357,19 +424,19 @@ function WorkflowCanvas(props) {
   }
 
   return <main className="app-shell">
-    <header className="topbar"><div><span className="brand-mark">A</span><strong>Workflow Studio</strong></div>
-      <div className="topbar-user"><span>{props.user.name || props.user.email}</span><button className="quiet-button" onClick={props.onLogout}>Sign out</button></div>
+    <header className="topbar">
+      <div className="brand-lockup"><span className="brand-mark">A</span><span className="brand-copy"><strong>Workflow Studio</strong><small>AI automation canvas</small></span></div>
+      <div className="topbar-location"><span className="crumb-mark">/</span><strong>{props.workflowName}</strong><span className={`save-pill ${props.isSaved ? "is-saved" : "is-unsaved"}`}><i />{props.isSaved ? "Saved" : "Unsaved changes"}</span></div>
+      <div className="topbar-user">
+        <button className="theme-toggle" type="button" onClick={props.onToggleTheme} aria-label={`Switch to ${props.theme === "dark" ? "light" : "dark"} theme`}>
+          <span aria-hidden="true">{props.theme === "dark" ? "☼" : "☾"}</span><span>{props.theme === "dark" ? "Light mode" : "Dark mode"}</span>
+        </button>
+        <span className="user-avatar">{(props.user.name || props.user.email || "U").slice(0, 1).toUpperCase()}</span>
+        <span className="user-name">{props.user.name || props.user.email}</span>
+        <button className="quiet-button signout-button" onClick={props.onLogout}>Sign out</button>
+      </div>
     </header>
     <div className="workspace">
-      <aside className="workflow-sidebar">
-        <button className="primary-button full-width" onClick={props.onNew}>+ New workflow</button>
-        <div className="sidebar-heading">Your workflows</div>
-        {props.loading && <p className="muted small">Loading workflows…</p>}
-        {props.workflows.map((workflow) => <button key={workflow.id} className={`workflow-link ${workflow.id === props.workflowId ? "active" : ""}`} onClick={() => props.onOpen(workflow.id)}>
-          <span>{workflow.name}</span><small>v{workflow.versions[0]?.versionNumber || 1}</small>
-        </button>)}
-        {!props.loading && props.workflows.length === 0 && <p className="muted small">Saved workflows will appear here.</p>}
-      </aside>
       <section className="editor-area">
         <div className="editor-toolbar"><div className="workflow-title-fields">
           <input aria-label="Workflow name" className="workflow-name" value={props.workflowName} onChange={(event) => props.setWorkflowName(event.target.value)} />
@@ -410,14 +477,38 @@ function WorkflowCanvas(props) {
           </details>
         </section>}
         <div className="editor-layout">
-          <aside className="node-palette"><h2>Nodes</h2><p className="muted small">Drag a node onto the canvas</p>
-            {PALETTE_NODES.map((node) => <button key={node.type} className="palette-node" draggable onDragStart={(event) => event.dataTransfer.setData("application/workflow-node", node.type)}>{node.label}<span>+</span></button>)}
+          <aside className="left-rail">
+            <section className="workflow-library">
+              <div className="rail-heading"><div><span className="section-eyebrow">Workspace</span><h2>Workflows</h2></div><button className="icon-button new-workflow-button" aria-label="Create a new workflow" title="New workflow" onClick={props.onNew}>+</button></div>
+              {props.loading && <p className="muted small">Loading workflows…</p>}
+              <div className="workflow-list">
+                {props.workflows.map((workflow) => <button key={workflow.id} className={`workflow-link ${workflow.id === props.workflowId ? "active" : ""}`} onClick={() => props.onOpen(workflow.id)}>
+                  <span className="workflow-link-icon">◇</span><span className="workflow-link-copy"><strong>{workflow.name}</strong><small>Version {workflow.versions[0]?.versionNumber || 1}</small></span>
+                </button>)}
+              </div>
+              {!props.loading && props.workflows.length === 0 && <p className="muted small empty-workflows">Your saved workflows will appear here.</p>}
+            </section>
+            <div className="rail-divider" />
+            <section className="node-palette">
+              <div className="palette-heading"><div><span className="section-eyebrow">Build your flow</span><h2>Components</h2></div><span className="component-count">{PALETTE_NODES.length}</span></div>
+              <p className="palette-intro">Drag a component onto the canvas.</p>
+              {PALETTE_GROUPS.map((group) => <div className="palette-group" key={group.label}>
+                <h3>{group.label}</h3>
+                {group.types.map((type) => {
+                  const node = PALETTE_NODES.find((item) => item.type === type);
+                  const meta = NODE_META[type];
+                  return <button key={node.type} className={`palette-node tone-${meta.tone}`} draggable onDragStart={(event) => event.dataTransfer.setData("application/workflow-node", node.type)}>
+                    <span className="palette-icon" aria-hidden="true">{meta.icon}</span><span className="palette-node-copy"><strong>{node.label}</strong><small>{meta.category}</small></span><span className="palette-add">+</span>
+                  </button>;
+                })}
+              </div>)}
+            </section>
           </aside>
           <div className="canvas-wrap" onDrop={onDrop} onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = "move"; }}>
             <ReactFlow nodes={props.nodes} edges={props.edges} nodeTypes={nodeTypes} onNodesChange={props.onNodesChange} onEdgesChange={props.onEdgesChange}
-              onConnect={(connection) => props.setEdges((current) => addEdge({ ...connection, id: crypto.randomUUID() }, current))}
+              onConnect={(connection) => props.setEdges((current) => addEdge({ ...connection, id: crypto.randomUUID(), type: "smoothstep", animated: true }, current))}
               onNodeClick={(event, node) => props.setSelectedNodeId(node.id)} onPaneClick={() => props.setSelectedNodeId(null)} fitView deleteKeyCode={null}>
-              <Background color="#dce3ee" gap={20} /><Controls />
+              <Background color={props.theme === "dark" ? "#282a33" : "#d8deea"} gap={24} size={1.2} /><Controls />
             </ReactFlow>
             {props.nodes.length === 0 && <div className="canvas-empty">Drag a node here to begin</div>}
           </div>
@@ -446,21 +537,35 @@ function WorkflowCanvas(props) {
 function App() {
   const [session, setSession] = React.useState(null);
   const [authReady, setAuthReady] = React.useState(false);
+  const [theme, setTheme] = React.useState(() => window.localStorage.getItem("workflow-theme") || "dark");
+  React.useEffect(() => {
+    handleExpiredSession = () => setSession(null);
+    return () => { handleExpiredSession = () => {}; };
+  }, []);
+  React.useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("workflow-theme", theme);
+  }, [theme]);
+  const toggleTheme = () => setTheme((current) => current === "dark" ? "light" : "dark");
   React.useEffect(() => {
     let active = true;
-    apiRequest("/auth/refresh", { method: "POST" })
+    refreshSession()
       .then(({ accessToken, user }) => { if (active) setSession({ accessToken, user }); })
-      .catch(() => {})
+      .catch(() => { if (active) activeAccessToken = null; })
       .finally(() => { if (active) setAuthReady(true); });
     return () => { active = false; };
   }, []);
   async function logout() {
     try { await apiRequest("/auth/logout", { method: "POST", token: session.accessToken }); } catch {}
+    activeAccessToken = null;
     setSession(null);
   }
   if (!authReady) return <main className="auth-page"><p className="muted">Loading your session…</p></main>;
-  if (!session) return <AuthScreen onAuthenticated={(accessToken, user) => setSession({ accessToken, user })} />;
-  return <Editor token={session.accessToken} user={session.user} onLogout={logout} />;
+  if (!session) return <AuthScreen theme={theme} onToggleTheme={toggleTheme} onAuthenticated={(accessToken, user) => {
+    activeAccessToken = accessToken;
+    setSession({ accessToken, user });
+  }} />;
+  return <Editor token={session.accessToken} user={session.user} onLogout={logout} theme={theme} onToggleTheme={toggleTheme} />;
 }
 
 createRoot(document.getElementById("root")).render(<React.StrictMode><App /></React.StrictMode>);

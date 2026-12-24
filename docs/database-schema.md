@@ -1,6 +1,6 @@
 # Database Schema
 
-Milestones 2–9 create account, session, workflow, execution, AI usage, and encrypted integration credential tables in PostgreSQL. Prisma schema: `backend/prisma/schema.prisma`. Migrations: `backend/prisma/migrations/`.
+PostgreSQL stores account and session data, workflow graphs and versions, execution history, AI usage, and encrypted integration credentials. The Prisma data model is in `backend/prisma/schema.prisma`; versioned SQL migrations are in `backend/prisma/migrations/`.
 
 ## Relationships
 

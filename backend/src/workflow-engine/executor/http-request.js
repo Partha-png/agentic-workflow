@@ -124,7 +124,13 @@ function sendRequest(url, { method, headers, body, timeoutMs, address }) {
     const request = transport(url, {
       method,
       headers,
-      lookup: (_hostname, _options, callback) => callback(null, address.address, address.family),
+      lookup: (_hostname, options, callback) => {
+        if (options?.all) {
+          callback(null, [address]);
+          return;
+        }
+        callback(null, address.address, address.family);
+      },
       ...(url.protocol === "https:" ? { servername: url.hostname } : {}),
     }, (response) => {
       const chunks = [];
